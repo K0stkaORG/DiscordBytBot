@@ -1,11 +1,11 @@
 services:
   discord-bytbot:
     build: .
-    container_name: discord-bytbot
+    container_name: ${CONTAINER_NAME:-discord-bytbot}
     restart: unless-stopped
     env_file:
       - .env
     ports:
-      - "6666:3000"
+      - "${HOST_PORT:-6666}:${CONTAINER_PORT:-3000}"
     volumes:
-      - /home/byttorrent/docker/bytbot:/app/data
+      - ${DATA_VOLUME:-/home/byttorrent/docker/bytbot}:/app/data

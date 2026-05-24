@@ -28,6 +28,7 @@ if (TARGET_CHANNEL_IDS.size === 0) {
   throw new Error("TARGET_CHANNEL_IDS must include at least one channel ID.");
 }
 const LEADERBOARD_CRON = process.env.LEADERBOARD_CRON || "0 9 * * 1";
+const CRON_TIMEZONE = process.env.CRON_TIMEZONE || process.env.TZ || null;
 const LEADERBOARD_LIMIT = Number(process.env.LEADERBOARD_LIMIT || 10);
 const WORST_POST_LIMIT = Number(process.env.WORST_POST_LIMIT || 3);
 const SUMMARY_TITLE = process.env.SUMMARY_TITLE || "🏆 Weekly Reaction Summary";
@@ -67,29 +68,37 @@ let saveInFlight = null;
 
 client.on("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-  cron.schedule(LEADERBOARD_CRON, async () => {
-    try {
-      await postWeeklyLeaderboard();
-    } catch (error) {
-      console.error("Failed to post leaderboard:", error);
-    }
-  });
+  cron.schedule(
+    LEADERBOARD_CRON,
+    async () => {
+      try {
+        await postWeeklyLeaderboard();
+      } catch (error) {
+        console.error("Failed to post leaderboard:", error);
+      }
+    },
+    CRON_TIMEZONE ? { timezone: CRON_TIMEZONE } : undefined,
+  );
 
   if (KVIK_REACTION && KVIK_CRON) {
-    cron.schedule(KVIK_CRON, async () => {
-      try {
-        await postKvikDigest({
-          client,
-          summaryChannelId: SUMMARY_CHANNEL_ID,
-          data,
-          allowedMentions: ALLOWED_MENTIONS,
-          title: KVIK_TITLE,
-        });
-        await persistData();
-      } catch (error) {
-        console.error("Failed to post Kvík of the week:", error);
-      }
-    });
+    cron.schedule(
+      KVIK_CRON,
+      async () => {
+        try {
+          await postKvikDigest({
+            client,
+            summaryChannelId: SUMMARY_CHANNEL_ID,
+            data,
+            allowedMentions: ALLOWED_MENTIONS,
+            title: KVIK_TITLE,
+          });
+          await persistData();
+        } catch (error) {
+          console.error("Failed to post Kvík of the week:", error);
+        }
+      },
+      CRON_TIMEZONE ? { timezone: CRON_TIMEZONE } : undefined,
+    );
   }
 });
 
@@ -610,6 +619,11 @@ async function persistData() {
   if (saveInFlight) return saveInFlight;
   saveInFlight = (async () => {
     await fs.mkdir(path.dirname(DATA_PATH), { recursive: true });
+    try {
+      await fs.copyFile(DATA_PATH, `${DATA_PATH}.bak`);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
     await fs.writeFile(DATA_PATH, JSON.stringify(data, null, 2));
     saveInFlight = null;
   })();

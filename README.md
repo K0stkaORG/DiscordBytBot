@@ -33,6 +33,7 @@ Copy `.env.example` to `.env` and fill in values:
 - `NEGATIVE_REACTIONS` (comma-separated; all other reactions count as positive)
 - `IGNORED_REACTIONS` (comma-separated; excluded entirely)
 - `LEADERBOARD_CRON` (optional, default `0 9 * * 1`)
+- `CRON_TIMEZONE` (optional, IANA tz like `Europe/Prague`; defaults to server time zone)
 - `LEADERBOARD_LIMIT` (optional, default `10`)
 - `WORST_POST_LIMIT` (optional, default `3`)
 - `KVIK_REACTION` (optional, emoji that marks a post for Kvík of the week)
@@ -71,4 +72,4 @@ Data is persisted to `./data` via the Docker volume defined in `docker-compose.y
   - Ignored emojis are excluded from scoring entirely.
 - Kvík of the week posts are collected when the configured reaction is present, and sent on the configured cron schedule.
 - The bot only tracks reactions while it is running. If you want to backfill historical data, let me know and I can add a one-time sync.
-- Leaderboard scheduling uses the container/server time zone.
+- Leaderboard scheduling uses `CRON_TIMEZONE` when provided; otherwise it uses the container/server time zone.
