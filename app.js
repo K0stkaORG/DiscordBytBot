@@ -232,13 +232,27 @@ async function postWeeklyLeaderboard() {
   const worstPosts = weeklyEntries
     .slice()
     .sort((a, b) => {
+      const negativeDiff =
+        negativeReactionCount(b) - negativeReactionCount(a);
+      if (negativeDiff !== 0) return negativeDiff;
       if (a.score !== b.score) return a.score - b.score;
       return a.createdTimestamp - b.createdTimestamp;
     })
     .slice(0, WORST_POST_LIMIT);
 
   const bestAuthor = authorScores[0] || null;
-  const worstAuthor = authorScores[authorScores.length - 1] || null;
+  const authorNegativeTotals = aggregateAuthorNegativeCounts(weeklyEntries);
+  const worstAuthor =
+    authorScores
+      .map((item) => ({
+        ...item,
+        negativeCount: authorNegativeTotals.get(item.authorId) || 0,
+      }))
+      .sort((a, b) => {
+        if (b.negativeCount !== a.negativeCount)
+          return b.negativeCount - a.negativeCount;
+        return a.score - b.score;
+      })[0] || null;
   const bestPost = topPosts[0] || null;
   const worstPost = worstPosts[0] || null;
 
@@ -259,7 +273,7 @@ async function postWeeklyLeaderboard() {
   summaryEmbed.addFields({
     name: "💀 Worst Author",
     value: worstAuthor
-      ? `<@${worstAuthor.authorId}> — ${worstAuthor.score}`
+      ? `<@${worstAuthor.authorId}> — <:down:1503802156556488914> ${worstAuthor.negativeCount}`
       : "No data",
     inline: true,
   });
@@ -269,7 +283,7 @@ async function postWeeklyLeaderboard() {
     value: bestPost
       ? `${bestPost.authorId ? `<@${bestPost.authorId}>` : ""}
 ${formatSummaryContent(bestPost)}
-${summarizeReactions(bestPost.reactions)}
+${summarizeReactions(bestPost)}
 [Jump to message](${bestPost.jumpUrl})`
       : "No data",
   });
@@ -279,7 +293,7 @@ ${summarizeReactions(bestPost.reactions)}
     value: worstPost
       ? `${worstPost.authorId ? `<@${worstPost.authorId}>` : ""}
 ${formatSummaryContent(worstPost)}
-${summarizeReactions(worstPost.reactions)}
+${summarizeReactions(worstPost)}
 [Jump to message](${worstPost.jumpUrl})`
       : "No data",
   });
@@ -307,17 +321,31 @@ ${summarizeReactions(worstPost.reactions)}
   await persistData();
 }
 
-function summarizeReactions(reactions) {
-  const totalCount = sumExcludingSet(reactions, IGNORED_REACTIONS);
-  const negativeCount = sumBySetExcluding(
-    reactions,
-    NEGATIVE_REACTIONS,
-    IGNORED_REACTIONS,
-  );
-  const positiveCount = Math.max(0, totalCount - negativeCount);
+function summarizeReactions(entry) {
+  const { positive: positiveCount, negative: negativeCount } =
+    getNormalizedReactionCounts(entry);
   const finalScore = positiveCount - negativeCount;
   // DO NOT CHANGE THIS LINE!!!!!!!!!!!!!!!!!!!!!!!!!!!
   return `<:up:1503802122162929694> ${positiveCount} / <:down:1503802156556488914> ${negativeCount} <:equals:1503802180736385116> **${finalScore}**`;
+}
+
+// Normalized = one vote per user, mirroring scoreFromState: a user with only
+// positive reactions counts once as positive, only negative once as negative,
+// and a user with both cancels out.
+function getNormalizedReactionCounts(entry) {
+  let positive = 0;
+  let negative = 0;
+  Object.values(entry?.userReactions || {}).forEach((state) => {
+    const hasPositive = (state?.positive?.length || 0) > 0;
+    const hasNegative = (state?.negative?.length || 0) > 0;
+    if (hasPositive && !hasNegative) positive += 1;
+    else if (hasNegative && !hasPositive) negative += 1;
+  });
+  return { positive, negative };
+}
+
+function negativeReactionCount(entry) {
+  return getNormalizedReactionCounts(entry).negative;
 }
 
 function aggregateAuthorScores(entries) {
@@ -331,6 +359,20 @@ function aggregateAuthorScores(entries) {
   return Array.from(totals.entries())
     .map(([authorId, score]) => ({ authorId, score }))
     .sort((a, b) => b.score - a.score);
+}
+
+function aggregateAuthorNegativeCounts(entries) {
+  const totals = new Map();
+
+  entries.forEach((entry) => {
+    if (!entry.authorId) return;
+    totals.set(
+      entry.authorId,
+      (totals.get(entry.authorId) || 0) + negativeReactionCount(entry),
+    );
+  });
+
+  return totals;
 }
 
 async function sendAuthorLeaderboard(channel, authorScores) {
@@ -392,7 +434,7 @@ async function sendPostEmbeds(channel, entries, color, listType) {
 
   for (let i = 0; i < entries.length; i += 1) {
     const { entry, rank } = entries[i];
-    const breakdown = summarizeReactions(entry.reactions);
+    const breakdown = summarizeReactions(entry);
     const content = formatThreadContent(entry);
 
     let labelPrefix = `#${rank}`;
@@ -446,28 +488,6 @@ function chunkLines(lines, maxLength) {
 
   if (current.length > 0) chunks.push(current);
   return chunks;
-}
-
-function sumBySet(reactions, set) {
-  return Object.entries(reactions)
-    .filter(([emoji]) => set.has(emoji))
-    .reduce((total, [, count]) => total + count, 0);
-}
-
-function sumBySetExcluding(reactions, set, excludedSet) {
-  return Object.entries(reactions)
-    .filter(([emoji]) => set.has(emoji) && !excludedSet.has(emoji))
-    .reduce((total, [, count]) => total + count, 0);
-}
-
-function sumAllReactions(reactions) {
-  return Object.values(reactions).reduce((total, count) => total + count, 0);
-}
-
-function sumExcludingSet(reactions, excludedSet) {
-  return Object.entries(reactions)
-    .filter(([emoji]) => !excludedSet.has(emoji))
-    .reduce((total, [, count]) => total + count, 0);
 }
 
 function getUserReactionState(messageEntry, userId) {

@@ -70,6 +70,8 @@ Data is persisted to `./data` via the Docker volume defined in `docker-compose.y
   - If a user uses both positive and negative emojis, it counts as 0.
   - Reactions from the message author are ignored.
   - Ignored emojis are excluded from scoring entirely.
+- Reaction breakdowns in the leaderboards are normalized the same way (one vote per user), so someone reacting multiple times still counts once.
+- Worst post and worst author are ranked by most negative reactions (normalized), with the score and message age as tie-breakers.
 - Kvík of the week posts are collected when the configured reaction is present, and sent on the configured cron schedule.
 - The bot only tracks reactions while it is running. If you want to backfill historical data, let me know and I can add a one-time sync.
 - Leaderboard scheduling uses `CRON_TIMEZONE` when provided; otherwise it uses the container/server time zone.
