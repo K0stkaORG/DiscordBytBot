@@ -49,6 +49,11 @@ const KVIK_TITLE =
 const NEGATIVE_REACTIONS = parseEmojiList(process.env.NEGATIVE_REACTIONS || "");
 const IGNORED_REACTIONS = parseEmojiList(process.env.IGNORED_REACTIONS || "");
 
+// Positive reactions worth something other than +1, keyed by custom emoji ID.
+const POSITIVE_WEIGHTS = new Map([
+  ["1440716446710759655", 0.25], // :alreadysawthisanditscool:
+]);
+
 const USE_MESSAGE_CONTENT_INTENT =
   String(process.env.MESSAGE_CONTENT_INTENT || "").toLowerCase() === "true";
 
@@ -64,6 +69,7 @@ const client = new Client({
 
 let data = await loadData();
 ensureKvikData(data);
+recalculateScores(data.messages);
 let saveInFlight = null;
 
 client.on("ready", async () => {
@@ -149,18 +155,15 @@ async function handleReactionChange(reaction, user, direction) {
 
   const isNegative = NEGATIVE_REACTIONS.has(emojiKey);
   const userState = getUserReactionState(messageEntry, user.id);
-  const previousScore = scoreFromState(userState);
 
   updateUserState(userState, emojiKey, isNegative, direction);
-
-  const nextScore = scoreFromState(userState);
-  messageEntry.score += nextScore - previousScore;
 
   if (!hasAnyReactions(userState)) {
     delete messageEntry.userReactions[user.id];
   } else {
     saveUserReactionState(messageEntry, user.id, userState);
   }
+  messageEntry.score = scoreFromEntry(messageEntry);
 
   messageEntry.reactions[emojiKey] =
     (messageEntry.reactions[emojiKey] || 0) + direction;
@@ -329,16 +332,17 @@ function summarizeReactions(entry) {
   return `<:up:1503802122162929694> ${positiveCount} / <:down:1503802156556488914> ${negativeCount} <:equals:1503802180736385116> **${finalScore}**`;
 }
 
-// Normalized = one vote per user, mirroring scoreFromState: a user with only
-// positive reactions counts once as positive, only negative once as negative,
-// and a user with both cancels out.
+// Normalized = one vote per user: a user with only positive reactions counts
+// once as positive (at their highest emoji weight), only negative once as
+// negative, and a user with both cancels out.
 function getNormalizedReactionCounts(entry) {
   let positive = 0;
   let negative = 0;
   Object.values(entry?.userReactions || {}).forEach((state) => {
     const hasPositive = (state?.positive?.length || 0) > 0;
     const hasNegative = (state?.negative?.length || 0) > 0;
-    if (hasPositive && !hasNegative) positive += 1;
+    if (hasPositive && !hasNegative)
+      positive += Math.max(...state.positive.map(positiveWeight));
     else if (hasNegative && !hasPositive) negative += 1;
   });
   return { positive, negative };
@@ -514,13 +518,21 @@ function updateUserState(state, emojiKey, isNegative, direction) {
   }
 }
 
-function scoreFromState(state) {
-  const hasPositive = state.positive.size > 0;
-  const hasNegative = state.negative.size > 0;
-  if (hasPositive && hasNegative) return 0;
-  if (hasPositive) return 1;
-  if (hasNegative) return -1;
-  return 0;
+function positiveWeight(emojiKey) {
+  const emojiId = emojiKey.split(":").pop();
+  return POSITIVE_WEIGHTS.get(emojiId) ?? 1;
+}
+
+function scoreFromEntry(entry) {
+  const { positive, negative } = getNormalizedReactionCounts(entry);
+  return positive - negative;
+}
+
+// Keeps scores stored before a weight change consistent with current weights.
+function recalculateScores(messages) {
+  Object.values(messages).forEach((entry) => {
+    if (entry.userReactions) entry.score = scoreFromEntry(entry);
+  });
 }
 
 function hasAnyReactions(state) {

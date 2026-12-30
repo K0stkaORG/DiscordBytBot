@@ -66,6 +66,7 @@ Data is persisted to `./data` via the Docker volume defined in `docker-compose.y
 
 - Scoring is per user per message:
   - If a user reacts only with positive emojis, the message gets +1.
+  - `:alreadysawthisanditscool:` is only worth +0.25. If the user also adds a regular positive emoji, the message gets the full +1.
   - If a user reacts only with negative emojis, the message gets -1.
   - If a user uses both positive and negative emojis, it counts as 0.
   - Reactions from the message author are ignored.
