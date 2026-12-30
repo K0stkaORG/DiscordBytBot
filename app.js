@@ -9,6 +9,9 @@ import {
   trackKvikReaction,
   postKvikDigest,
 } from "./kvik.js";
+import { getNormalizedReactionCounts, scoreFromEntry } from "./scoring.js";
+import { createWrapped, parseDelivery, parseSendAt } from "./wrapped.js";
+import { createAdminHandler, registerAdminCommands } from "./admin.js";
 
 const REQUIRED_ENV_VARS = [
   "DISCORD_TOKEN",
@@ -49,10 +52,9 @@ const KVIK_TITLE =
 const NEGATIVE_REACTIONS = parseEmojiList(process.env.NEGATIVE_REACTIONS || "");
 const IGNORED_REACTIONS = parseEmojiList(process.env.IGNORED_REACTIONS || "");
 
-// Positive reactions worth something other than +1, keyed by custom emoji ID.
-const POSITIVE_WEIGHTS = new Map([
-  ["1440716446710759655", 0.25], // :alreadysawthisanditscool:
-]);
+const ADMIN_USER_ID = (process.env.ADMIN_USER_ID || "").trim();
+const INSTANCE_NAME = process.env.INSTANCE_NAME || "bytbot";
+const COMMAND_SUFFIX = (process.env.COMMAND_SUFFIX || "").trim();
 
 const USE_MESSAGE_CONTENT_INTENT =
   String(process.env.MESSAGE_CONTENT_INTENT || "").toLowerCase() === "true";
@@ -72,8 +74,40 @@ ensureKvikData(data);
 recalculateScores(data.messages);
 let saveInFlight = null;
 
+const wrapped = await createWrapped({
+  client,
+  adminUserId: ADMIN_USER_ID,
+  delivery: parseDelivery(process.env.WRAPPED_DELIVERY),
+  sendAt: parseSendAt(process.env.WRAPPED_SEND_AT),
+  timeZone:
+    CRON_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  instanceName: INSTANCE_NAME,
+  commandSuffix: COMMAND_SUFFIX,
+});
+await wrapped.importEntries(Object.values(data.messages));
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, async () => {
+    try {
+      await saveInFlight;
+      await wrapped.flush();
+    } catch (error) {
+      console.error("Failed to save data on shutdown:", error);
+    }
+    process.exit(0);
+  });
+}
+
 client.on("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
+  wrapped.start();
+  if (ADMIN_USER_ID) {
+    registerAdminCommands(client, COMMAND_SUFFIX)
+      .then(() => console.log("Admin commands registered."))
+      .catch((error) =>
+        console.error("Failed to register admin commands:", error),
+      );
+  }
   cron.schedule(
     LEADERBOARD_CRON,
     async () => {
@@ -107,6 +141,24 @@ client.on("ready", async () => {
     );
   }
 });
+
+if (ADMIN_USER_ID) {
+  client.on(
+    "interactionCreate",
+    createAdminHandler({
+      client,
+      adminUserId: ADMIN_USER_ID,
+      suffix: COMMAND_SUFFIX,
+      instanceName: INSTANCE_NAME,
+      wrapped,
+      getStatusLines: () => [
+        `Channels tracked: ${TARGET_CHANNEL_IDS.size}`,
+        `Posts in the current leaderboard: ${Object.keys(data.messages).length}`,
+        `Leaderboard schedule: \`${LEADERBOARD_CRON}\` (${CRON_TIMEZONE || "server time"})`,
+      ],
+    }),
+  );
+}
 
 client.on("messageReactionAdd", async (reaction, user) => {
   if (user.bot) return;
@@ -172,6 +224,17 @@ async function handleReactionChange(reaction, user, direction) {
   }
 
   await persistData();
+  try {
+    await wrapped.record({
+      entry: messageEntry,
+      userId: user.id,
+      emojiKey,
+      isNegative,
+      direction,
+    });
+  } catch (error) {
+    console.error("Failed to record wrapped data:", error);
+  }
 }
 
 function ensureMessageEntry(message) {
@@ -330,22 +393,6 @@ function summarizeReactions(entry) {
   const finalScore = positiveCount - negativeCount;
   // DO NOT CHANGE THIS LINE!!!!!!!!!!!!!!!!!!!!!!!!!!!
   return `<:up:1503802122162929694> ${positiveCount} / <:down:1503802156556488914> ${negativeCount} <:equals:1503802180736385116> **${finalScore}**`;
-}
-
-// Normalized = one vote per user: a user with only positive reactions counts
-// once as positive (at their highest emoji weight), only negative once as
-// negative, and a user with both cancels out.
-function getNormalizedReactionCounts(entry) {
-  let positive = 0;
-  let negative = 0;
-  Object.values(entry?.userReactions || {}).forEach((state) => {
-    const hasPositive = (state?.positive?.length || 0) > 0;
-    const hasNegative = (state?.negative?.length || 0) > 0;
-    if (hasPositive && !hasNegative)
-      positive += Math.max(...state.positive.map(positiveWeight));
-    else if (hasNegative && !hasPositive) negative += 1;
-  });
-  return { positive, negative };
 }
 
 function negativeReactionCount(entry) {
@@ -516,16 +563,6 @@ function updateUserState(state, emojiKey, isNegative, direction) {
   } else {
     targetSet.delete(emojiKey);
   }
-}
-
-function positiveWeight(emojiKey) {
-  const emojiId = emojiKey.split(":").pop();
-  return POSITIVE_WEIGHTS.get(emojiId) ?? 1;
-}
-
-function scoreFromEntry(entry) {
-  const { positive, negative } = getNormalizedReactionCounts(entry);
-  return positive - negative;
 }
 
 // Keeps scores stored before a weight change consistent with current weights.

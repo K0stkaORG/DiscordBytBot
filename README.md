@@ -32,6 +32,12 @@ Copy `.env.example` to `.env` and fill in values:
 - `SUMMARY_CHANNEL_ID` (required)
 - `NEGATIVE_REACTIONS` (comma-separated; all other reactions count as positive)
 - `IGNORED_REACTIONS` (comma-separated; excluded entirely)
+- `REACTION_WEIGHTS` (optional, comma-separated `emoji=weight` for positive reactions, e.g. `seenit:123456789012345678=0.25`)
+- `ADMIN_USER_ID` (optional, Discord user who can use the admin commands)
+- `INSTANCE_NAME` (optional, name shown in admin messages)
+- `COMMAND_SUFFIX` (optional, e.g. `-staging`; must differ between instances that share a bot token)
+- `WRAPPED_DELIVERY` (optional, `off`, `admin` or `everyone`; default `off`)
+- `WRAPPED_SEND_AT` (optional, `MM-DD HH:mm`, default `12-31 18:00`)
 - `LEADERBOARD_CRON` (optional, default `0 9 * * 1`)
 - `CRON_TIMEZONE` (optional, IANA tz like `Europe/Prague`; defaults to server time zone)
 - `LEADERBOARD_LIMIT` (optional, default `10`)
@@ -62,11 +68,24 @@ docker compose up -d --build
 
 Data is persisted to `./data` via the Docker volume defined in `docker-compose.yml`.
 
+## Wrapped
+
+From 2027 on, everyone who received or gave a tracked reaction gets a yearly DM with their highlights. Data is kept in `data/wrapped-<year>.json`, separate from the weekly leaderboard, and contains no message text. Posts count towards the year they were created in.
+
+The admin gets a DM a day before sending. Nothing is sent until that DM has gone through, and the admin always gets a full 24 hours to check. If the bot is offline or the wrapped is on hold, it can still go out up to 31 days late.
+
+Admin commands, only in DMs with the bot:
+
+- `/status`: bot and wrapped state
+- `/wrapped preview [user_id] [year]`: the wrapped a person would get
+- `/wrapped stats [year]`: collected data, recipients and failed DMs
+- `/wrapped hold [year]` and `/wrapped release [year]`: stop or allow sending
+
 ## Notes
 
 - Scoring is per user per message:
   - If a user reacts only with positive emojis, the message gets +1.
-  - `:alreadysawthisanditscool:` is only worth +0.25. If the user also adds a regular positive emoji, the message gets the full +1.
+  - `REACTION_WEIGHTS` can make a positive emoji worth more or less than +1. If a user adds several positive emojis, only the highest weight counts.
   - If a user reacts only with negative emojis, the message gets -1.
   - If a user uses both positive and negative emojis, it counts as 0.
   - Reactions from the message author are ignored.

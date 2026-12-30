@@ -11,7 +11,8 @@
   "scripts": {
     "start": "bun app.js",
     "register": "bun commands.js",
-    "dev": "bun app.js"
+    "dev": "bun app.js",
+    "test": "bun test"
   },
   "author": "Shay DeWael",
   "license": "MIT",
